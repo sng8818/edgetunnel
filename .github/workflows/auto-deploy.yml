@@ -23,9 +23,13 @@ jobs:
 
       - name: Download official latest source
         run: |
-          curl -sL -o main.zip https://github.com/cmliu/edgetunnel/archive/refs/heads/main.zip
+          for i in 1 2 3; do
+            curl -sL --max-time 90 -o main.zip https://github.com/cmliu/edgetunnel/archive/refs/heads/main.zip && unzip -tq main.zip >/dev/null 2>&1 && break
+            echo "download attempt $i failed, retrying in 5s"
+            sleep 5
+          done
           ls -lh main.zip
-          unzip -q main.zip
+          unzip -q -o main.zip
           test -f edgetunnel-main/_worker.js && echo "_worker.js present"
           echo "SRC=edgetunnel-main" >> "$GITHUB_ENV"
 
@@ -90,7 +94,7 @@ jobs:
           io.open(path, 'w', encoding='utf-8', newline='').write(src.rstrip() + '\n' + FUNC)
           print('[patch] applied %d replacement(s)' % n)
           PYEOF
-          python3 /tmp/patch_admin.py "$SRC/_worker.js"
+          python3 /tmp/patch_admin.py "$SRC/_worker.js" || echo "::warning::admin patch skipped, deploying official source"
           set +e
           node --input-type=module -e "
             const p = 'file://' + process.cwd() + '/' + process.env.SRC + '/_worker.js';
