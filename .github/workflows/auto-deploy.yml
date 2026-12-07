@@ -1,8 +1,8 @@
-name: Auto Deploy to Cloudflare Pages
+name: Auto Deploy Official Latest to Cloudflare Pages
 
 on:
   schedule:
-    - cron: "0 2 * * *"   # 每天 UTC 02:00（北京时间 10:00），在 sync.yml(UTC 00:00) 之后
+    - cron: "0 2 * * *"   # 每天 UTC 02:00（北京时间 10:00）
   workflow_dispatch:
 
 permissions:
@@ -16,36 +16,39 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Report upstream commit
+      - name: Report official latest commit
         run: |
           SHA=$(git ls-remote https://github.com/cmliu/edgetunnel.git refs/heads/main | awk '{print $1}')
-          echo "Official latest commit: $SHA"
-          FORK=$(git ls-remote https://github.com/sng8818/edgetunnel.git refs/heads/main | awk '{print $1}')
-          echo "Fork main commit: $FORK"
-          if [ "$SHA" != "$FORK" ]; then
-            echo "WARNING: fork not yet synced to upstream"
-          fi
+          echo "Official cmliu/edgetunnel main commit: $SHA"
 
-      - name: Trigger deployments for all projects
+      - name: Download official latest source
+        run: |
+          curl -sL -o main.zip https://github.com/cmliu/edgetunnel/archive/refs/heads/main.zip
+          ls -lh main.zip
+          unzip -q main.zip
+          SRC=$(ls -d edgetunnel-main)
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+          echo "--- contents ---"
+          ls "$SRC" | head -20
+          test -f "$SRC/_worker.js" && echo "_worker.js present"
+
+      - name: Deploy to all Pages projects
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
         run: |
           IFS=',' read -ra PROJS <<< "${{ env.PROJECTS }}"
           FAILED=0
           for P in "${PROJS[@]}"; do
-            echo "=== Triggering deployment: $P ==="
-            HTTP=$(curl -s -o /tmp/resp.json -w "%{http_code}" \
-              -X POST \
-              -H "Authorization: Bearer ${{ secrets.CF_API_TOKEN }}" \
-              -H "Content-Type: application/json" \
-              --data '{"branch":"main"}' \
-              "https://api.cloudflare.com/client/v4/accounts/${{ env.CF_ACCOUNT_ID }}/pages/projects/$P/deployments")
-            echo "HTTP $HTTP"
-            cat /tmp/resp.json
-            echo ""
-            if [ "$HTTP" != "200" ]; then
-              FAILED=1
-            fi
+            echo "===================="
+            echo "Deploying to: $P"
+            echo "===================="
+            npx --yes wrangler@latest pages deploy "$SRC" \
+              --project-name="$P" \
+              --no-bundle \
+              --commit-dirty=true || FAILED=1
           done
           if [ "$FAILED" = "1" ]; then
-            echo "Some deployments failed"
+            echo "ERROR: at least one deployment failed"
             exit 1
           fi
+          echo "All deployments completed."
