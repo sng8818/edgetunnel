@@ -1,0 +1,51 @@
+name: Auto Deploy to Cloudflare Pages
+
+on:
+  schedule:
+    - cron: "0 2 * * *"   # 每天 UTC 02:00（北京时间 10:00），在 sync.yml(UTC 00:00) 之后
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CF_ACCOUNT_ID: "89cb834937f54f1b0f0c35d373910778"
+  PROJECTS: "wangluo1edge,wangluo2edge,wangluo3edge"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report upstream commit
+        run: |
+          SHA=$(git ls-remote https://github.com/cmliu/edgetunnel.git refs/heads/main | awk '{print $1}')
+          echo "Official latest commit: $SHA"
+          FORK=$(git ls-remote https://github.com/sng8818/edgetunnel.git refs/heads/main | awk '{print $1}')
+          echo "Fork main commit: $FORK"
+          if [ "$SHA" != "$FORK" ]; then
+            echo "WARNING: fork not yet synced to upstream"
+          fi
+
+      - name: Trigger deployments for all projects
+        run: |
+          IFS=',' read -ra PROJS <<< "${{ env.PROJECTS }}"
+          FAILED=0
+          for P in "${PROJS[@]}"; do
+            echo "=== Triggering deployment: $P ==="
+            HTTP=$(curl -s -o /tmp/resp.json -w "%{http_code}" \
+              -X POST \
+              -H "Authorization: Bearer ${{ secrets.CF_API_TOKEN }}" \
+              -H "Content-Type: application/json" \
+              --data '{"branch":"main"}' \
+              "https://api.cloudflare.com/client/v4/accounts/${{ env.CF_ACCOUNT_ID }}/pages/projects/$P/deployments")
+            echo "HTTP $HTTP"
+            cat /tmp/resp.json
+            echo ""
+            if [ "$HTTP" != "200" ]; then
+              FAILED=1
+            fi
+          done
+          if [ "$FAILED" = "1" ]; then
+            echo "Some deployments failed"
+            exit 1
+          fi
