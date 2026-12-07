@@ -32,6 +32,15 @@ jobs:
           ls "$SRC" | head -20
           test -f "$SRC/_worker.js" && echo "_worker.js present"
 
+      - name: Apply admin page speed patch
+        run: |
+          python3 .github/patch_admin.py "$SRC/_worker.js"
+          node --input-type=module -e "
+            const m = await import(process.env.PWD + '/' + process.env.SRC + '/_worker.js');
+            if (!m.default || typeof m.default.fetch !== 'function') throw new Error('bad module');
+            console.log('syntax ok');
+          " || { echo 'patch broke syntax, reverting to official source'; git checkout -- . 2>/dev/null; curl -sL -o main.zip https://github.com/cmliu/edgetunnel/archive/refs/heads/main.zip; rm -rf "$SRC"; unzip -q main.zip; }
+
       - name: Deploy to all Pages projects
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
