@@ -26,20 +26,82 @@ jobs:
           curl -sL -o main.zip https://github.com/cmliu/edgetunnel/archive/refs/heads/main.zip
           ls -lh main.zip
           unzip -q main.zip
-          SRC=$(ls -d edgetunnel-main)
-          echo "SRC=$SRC" >> "$GITHUB_ENV"
-          echo "--- contents ---"
-          ls "$SRC" | head -20
-          test -f "$SRC/_worker.js" && echo "_worker.js present"
+          test -f edgetunnel-main/_worker.js && echo "_worker.js present"
+          echo "SRC=edgetunnel-main" >> "$GITHUB_ENV"
 
       - name: Apply admin page speed patch
         run: |
-          python3 .github/patch_admin.py "$SRC/_worker.js"
+          cat > /tmp/patch_admin.py <<'PYEOF'
+          # -*- coding: utf-8 -*-
+          import io, sys
+          MARK = '__EDT_ADMIN_OPT__'
+          FUNC = '''
+          // __EDT_ADMIN_OPT__ 管理页面响应优化（字体换国内镜像 + 去埋点）
+          function __EDT_管理页面前端优化(响应) {
+          	try {
+          		const 类型 = (响应.headers.get('content-type') || '').toLowerCase();
+          		if (!类型.includes('text/html')) return 响应;
+          		return new HTMLRewriter()
+          			.on('link[href]', {
+          				element(el) {
+          					const h = el.getAttribute('href');
+          					if (!h) return;
+          					if (h.indexOf('cloudflareinsights.com') !== -1) { el.remove(); return; }
+          					if (h.indexOf('fonts.googleapis.com') !== -1) el.setAttribute('href', h.replace('fonts.googleapis.com', 'fonts.googleapis.cn'));
+          					else if (h.indexOf('fonts.gstatic.com') !== -1) el.setAttribute('href', h.replace('fonts.gstatic.com', 'fonts.gstatic.cn'));
+          				}
+          			})
+          			.on('script[src]', {
+          				element(el) {
+          					const s = el.getAttribute('src') || '';
+          					if (s.indexOf('cloudflareinsights.com') !== -1) el.remove();
+          				}
+          			})
+          			.on('noscript', {
+          				text(t) {
+          					t.replace(t.text.replace(/fonts\.googleapis\.com/g, 'fonts.googleapis.cn').replace(/fonts\.gstatic\.com/g, 'fonts.gstatic.cn'));
+          				}
+          			})
+          			.transform(响应);
+          	} catch (e) { return 响应; }
+          }
+          '''
+          PAIRS = [
+              ("return fetch(Pages静态页面 + '/login');",
+               "return __EDT_管理页面前端优化(await fetch(Pages静态页面 + '/login'));"),
+              ("return fetch(Pages静态页面 + '/admin' + url.search);",
+               "return __EDT_管理页面前端优化(await fetch(Pages静态页面 + '/admin' + url.search));"),
+          ]
+          path = sys.argv[1]
+          src = io.open(path, encoding='utf-8').read()
+          if MARK in src:
+              print('[patch] already patched, skip')
+              sys.exit(0)
+          n = 0
+          for old, new in PAIRS:
+              if old in src:
+                  src = src.replace(old, new, 1)
+                  n += 1
+              else:
+                  print('[patch] pattern not found (upstream changed?)')
+          if n == 0:
+              print('[patch] nothing patched, keep official source')
+              sys.exit(0)
+          io.open(path, 'w', encoding='utf-8', newline='').write(src.rstrip() + '\n' + FUNC)
+          print('[patch] applied %d replacement(s)' % n)
+          PYEOF
+          python3 /tmp/patch_admin.py "$SRC/_worker.js"
+          set +e
           node --input-type=module -e "
-            const m = await import(process.env.PWD + '/' + process.env.SRC + '/_worker.js');
-            if (!m.default || typeof m.default.fetch !== 'function') throw new Error('bad module');
+            const p = 'file://' + process.cwd() + '/' + process.env.SRC + '/_worker.js';
+            const m = await import(p);
+            if (!m.default || typeof m.default.fetch !== 'function') { console.log('BAD'); process.exit(1); }
             console.log('syntax ok');
-          " || { echo 'patch broke syntax, reverting to official source'; git checkout -- . 2>/dev/null; curl -sL -o main.zip https://github.com/cmliu/edgetunnel/archive/refs/heads/main.zip; rm -rf "$SRC"; unzip -q main.zip; }
+          "
+          if [ $? -ne 0 ]; then
+            echo 'patch broke syntax, restoring official source'
+            rm -rf "$SRC" && unzip -q -o main.zip
+          fi
 
       - name: Deploy to all Pages projects
         env:
