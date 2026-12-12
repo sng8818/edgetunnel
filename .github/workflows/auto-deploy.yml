@@ -10,7 +10,7 @@ permissions:
 
 env:
   CF_ACCOUNT_ID: "89cb834937f54f1b0f0c35d373910778"
-  PROJECTS: "wangluoedge,wangluo1edge,wangluo2edge"
+  PROJECTS: "sngsng,sngsng1,sngsng2"
 
 jobs:
   deploy:
